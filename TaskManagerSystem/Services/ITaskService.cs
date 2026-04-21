@@ -10,5 +10,5 @@ public interface ITaskService
     Task<PagedResponseDto<TaskResponseDto>> GetTasksAsync(long userId, TaskPagedRequestDto request);
     Task<TaskResponseDto?> UpdateTaskAsync(long userId, long taskId, UpdateTaskDto updateTaskDto);
     Task<bool> DeleteTaskAsync(long userId, long taskId);
-    Task<List<TaskResponseDto>> GetDueSoonTasksAsync(long userId);
+    Task<PagedResponseDto<TaskResponseDto>> GetDueSoonTasksAsync(long userId);
 }

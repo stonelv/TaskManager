@@ -127,15 +127,16 @@ public class TaskController : ControllerBase
 
     /// <summary>
     /// 获取即将到期的任务（24小时内到期且状态非 Completed）
+    /// 时区约定：所有时间字段（DueDate, CreatedAt, UpdatedAt）均使用 UTC 时间
     /// </summary>
-    /// <returns>即将到期的任务列表</returns>
+    /// <returns>即将到期的任务列表（分页格式，与普通任务列表保持一致）</returns>
     [HttpGet("due-soon")]
-    public async Task<ActionResult<ApiResponse<List<TaskResponseDto>>>> GetDueSoonTasks()
+    public async Task<ActionResult<ApiResponse<PagedResponseDto<TaskResponseDto>>>> GetDueSoonTasks()
     {
         var userId = GetUserId();
         _logger.LogInformation("用户 {UserId} 获取即将到期的任务", userId);
         
         var result = await _taskService.GetDueSoonTasksAsync(userId);
-        return Ok(ApiResponse<List<TaskResponseDto>>.Ok(result, "获取即将到期任务成功"));
+        return Ok(ApiResponse<PagedResponseDto<TaskResponseDto>>.Ok(result, "获取即将到期任务成功"));
     }
 }
