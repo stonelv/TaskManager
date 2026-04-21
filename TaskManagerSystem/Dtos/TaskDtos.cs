@@ -46,6 +46,7 @@ public class TaskPagedRequestDto
     public int PageIndex { get; set; } = 0;
     public int PageSize { get; set; } = 10;
     public TaskStatus? Status { get; set; }
+    public bool DueSoonOnly { get; set; } = false;
 }
 
 public class PagedResponseDto<T>
