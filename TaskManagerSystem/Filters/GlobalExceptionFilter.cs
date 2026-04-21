@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
-using Microsoft.Extensions.Logging;
+using System.Security.Claims;
 using TaskManagerSystem.Common;
 
 namespace TaskManagerSystem.Filters;
@@ -17,7 +17,26 @@ public class GlobalExceptionFilter : IExceptionFilter
     public void OnException(ExceptionContext context)
     {
         var exception = context.Exception;
-        _logger.LogError(exception, "发生未处理的异常");
+        var httpContext = context.HttpContext;
+        var request = httpContext.Request;
+
+        var userId = httpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+        using (_logger.BeginScope(new Dictionary<string, object>
+        {
+            ["UserId"] = userId ?? "Anonymous",
+            ["RequestPath"] = request.Path,
+            ["RequestMethod"] = request.Method,
+            ["ExceptionType"] = exception.GetType().Name
+        }))
+        {
+            _logger.LogError(
+                exception,
+                "全局异常捕获 - 路径: {RequestPath}, 方法: {RequestMethod}, 用户: {UserId}",
+                request.Path,
+                request.Method,
+                userId ?? "Anonymous");
+        }
 
         var result = new ObjectResult(ApiResponse.Error(exception.Message, 500))
         {

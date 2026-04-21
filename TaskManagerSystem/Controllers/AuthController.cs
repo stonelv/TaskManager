@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using System.Diagnostics;
 using TaskManagerSystem.Common;
 using TaskManagerSystem.Dtos;
 using TaskManagerSystem.Services;
@@ -27,10 +28,38 @@ public class AuthController : ControllerBase
     [HttpPost("register")]
     public async Task<ActionResult<ApiResponse<LoginResponseDto>>> Register([FromBody] RegisterDto registerDto)
     {
-        _logger.LogInformation("用户注册请求: {Username}", registerDto.Username);
-        
-        var result = await _userService.RegisterAsync(registerDto);
-        return Ok(ApiResponse<LoginResponseDto>.Ok(result, "注册成功"));
+        var stopwatch = Stopwatch.StartNew();
+        using (_logger.BeginScope(new Dictionary<string, object>
+        {
+            ["Username"] = registerDto.Username,
+            ["Email"] = registerDto.Email,
+            ["Operation"] = "Register"
+        }))
+        {
+            _logger.LogInformation("开始处理用户注册请求");
+
+            try
+            {
+                var result = await _userService.RegisterAsync(registerDto);
+                stopwatch.Stop();
+
+                _logger.LogInformation(
+                    "用户注册成功 - UserId: {UserId}, 耗时: {ElapsedMilliseconds}ms",
+                    result.User.Id,
+                    stopwatch.ElapsedMilliseconds);
+
+                return Ok(ApiResponse<LoginResponseDto>.Ok(result, "注册成功"));
+            }
+            catch (Exception ex)
+            {
+                stopwatch.Stop();
+                _logger.LogError(
+                    ex,
+                    "用户注册失败 - 耗时: {ElapsedMilliseconds}ms",
+                    stopwatch.ElapsedMilliseconds);
+                throw;
+            }
+        }
     }
 
     /// <summary>
@@ -41,9 +70,36 @@ public class AuthController : ControllerBase
     [HttpPost("login")]
     public async Task<ActionResult<ApiResponse<LoginResponseDto>>> Login([FromBody] LoginDto loginDto)
     {
-        _logger.LogInformation("用户登录请求: {UsernameOrEmail}", loginDto.UsernameOrEmail);
-        
-        var result = await _userService.LoginAsync(loginDto);
-        return Ok(ApiResponse<LoginResponseDto>.Ok(result, "登录成功"));
+        var stopwatch = Stopwatch.StartNew();
+        using (_logger.BeginScope(new Dictionary<string, object>
+        {
+            ["UsernameOrEmail"] = loginDto.UsernameOrEmail,
+            ["Operation"] = "Login"
+        }))
+        {
+            _logger.LogInformation("开始处理用户登录请求");
+
+            try
+            {
+                var result = await _userService.LoginAsync(loginDto);
+                stopwatch.Stop();
+
+                _logger.LogInformation(
+                    "用户登录成功 - UserId: {UserId}, 耗时: {ElapsedMilliseconds}ms",
+                    result.User.Id,
+                    stopwatch.ElapsedMilliseconds);
+
+                return Ok(ApiResponse<LoginResponseDto>.Ok(result, "登录成功"));
+            }
+            catch (Exception ex)
+            {
+                stopwatch.Stop();
+                _logger.LogWarning(
+                    "用户登录失败 - 耗时: {ElapsedMilliseconds}ms, 原因: {Message}",
+                    stopwatch.ElapsedMilliseconds,
+                    ex.Message);
+                throw;
+            }
+        }
     }
 }

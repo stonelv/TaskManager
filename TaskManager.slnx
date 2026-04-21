@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="TaskManagerSystem.Tests/TaskManagerSystem.Tests.csproj" />
+  <Project Path="TaskManagerSystem/TaskManagerSystem.csproj" />
+</Solution>

@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Diagnostics;
 using System.Security.Claims;
 using TaskManagerSystem.Common;
 using TaskManagerSystem.Dtos;
@@ -37,10 +38,38 @@ public class TaskController : ControllerBase
     public async Task<ActionResult<ApiResponse<TaskResponseDto>>> CreateTask([FromBody] CreateTaskDto createTaskDto)
     {
         var userId = GetUserId();
-        _logger.LogInformation("用户 {UserId} 创建新任务", userId);
-        
-        var result = await _taskService.CreateTaskAsync(userId, createTaskDto);
-        return Ok(ApiResponse<TaskResponseDto>.Ok(result, "任务创建成功"));
+        var stopwatch = Stopwatch.StartNew();
+
+        using (_logger.BeginScope(new Dictionary<string, object>
+        {
+            ["UserId"] = userId,
+            ["Operation"] = "CreateTask"
+        }))
+        {
+            _logger.LogInformation("开始创建任务 - Title: {Title}", createTaskDto.Title);
+
+            try
+            {
+                var result = await _taskService.CreateTaskAsync(userId, createTaskDto);
+                stopwatch.Stop();
+
+                _logger.LogInformation(
+                    "任务创建成功 - TaskId: {TaskId}, 耗时: {ElapsedMilliseconds}ms",
+                    result.Id,
+                    stopwatch.ElapsedMilliseconds);
+
+                return Ok(ApiResponse<TaskResponseDto>.Ok(result, "任务创建成功"));
+            }
+            catch (Exception ex)
+            {
+                stopwatch.Stop();
+                _logger.LogError(
+                    ex,
+                    "任务创建失败 - 耗时: {ElapsedMilliseconds}ms",
+                    stopwatch.ElapsedMilliseconds);
+                throw;
+            }
+        }
     }
 
     /// <summary>
@@ -53,10 +82,43 @@ public class TaskController : ControllerBase
         [FromQuery] TaskPagedRequestDto request)
     {
         var userId = GetUserId();
-        _logger.LogInformation("用户 {UserId} 获取任务列表", userId);
-        
-        var result = await _taskService.GetTasksAsync(userId, request);
-        return Ok(ApiResponse<PagedResponseDto<TaskResponseDto>>.Ok(result, "获取任务列表成功"));
+        var stopwatch = Stopwatch.StartNew();
+
+        var statusValue = request.Status.HasValue ? (object)request.Status.Value : "None";
+        using (_logger.BeginScope(new Dictionary<string, object>
+        {
+            ["UserId"] = userId,
+            ["Operation"] = "GetTasks",
+            ["PageIndex"] = request.PageIndex,
+            ["PageSize"] = request.PageSize,
+            ["StatusFilter"] = statusValue
+        }))
+        {
+            _logger.LogInformation("开始获取任务列表");
+
+            try
+            {
+                var result = await _taskService.GetTasksAsync(userId, request);
+                stopwatch.Stop();
+
+                _logger.LogInformation(
+                    "获取任务列表成功 - 任务数: {TaskCount}, 总任务数: {TotalCount}, 耗时: {ElapsedMilliseconds}ms",
+                    result.Items.Count,
+                    result.TotalCount,
+                    stopwatch.ElapsedMilliseconds);
+
+                return Ok(ApiResponse<PagedResponseDto<TaskResponseDto>>.Ok(result, "获取任务列表成功"));
+            }
+            catch (Exception ex)
+            {
+                stopwatch.Stop();
+                _logger.LogError(
+                    ex,
+                    "获取任务列表失败 - 耗时: {ElapsedMilliseconds}ms",
+                    stopwatch.ElapsedMilliseconds);
+                throw;
+            }
+        }
     }
 
     /// <summary>
@@ -68,16 +130,46 @@ public class TaskController : ControllerBase
     public async Task<ActionResult<ApiResponse<TaskResponseDto>>> GetTaskById(long id)
     {
         var userId = GetUserId();
-        _logger.LogInformation("用户 {UserId} 获取任务 {TaskId}", userId, id);
-        
-        var result = await _taskService.GetTaskByIdAsync(userId, id);
-        
-        if (result == null)
+        var stopwatch = Stopwatch.StartNew();
+
+        using (_logger.BeginScope(new Dictionary<string, object>
         {
-            return NotFound(ApiResponse<TaskResponseDto>.Error("任务不存在", 404));
+            ["UserId"] = userId,
+            ["TaskId"] = id,
+            ["Operation"] = "GetTaskById"
+        }))
+        {
+            _logger.LogInformation("开始获取任务详情");
+
+            try
+            {
+                var result = await _taskService.GetTaskByIdAsync(userId, id);
+                stopwatch.Stop();
+
+                if (result == null)
+                {
+                    _logger.LogWarning(
+                        "任务不存在或无权限访问 - 耗时: {ElapsedMilliseconds}ms",
+                        stopwatch.ElapsedMilliseconds);
+                    return NotFound(ApiResponse<TaskResponseDto>.Error("任务不存在", 404));
+                }
+
+                _logger.LogInformation(
+                    "获取任务详情成功 - 耗时: {ElapsedMilliseconds}ms",
+                    stopwatch.ElapsedMilliseconds);
+
+                return Ok(ApiResponse<TaskResponseDto>.Ok(result, "获取任务成功"));
+            }
+            catch (Exception ex)
+            {
+                stopwatch.Stop();
+                _logger.LogError(
+                    ex,
+                    "获取任务详情失败 - 耗时: {ElapsedMilliseconds}ms",
+                    stopwatch.ElapsedMilliseconds);
+                throw;
+            }
         }
-        
-        return Ok(ApiResponse<TaskResponseDto>.Ok(result, "获取任务成功"));
     }
 
     /// <summary>
@@ -88,20 +180,51 @@ public class TaskController : ControllerBase
     /// <returns>更新后的任务</returns>
     [HttpPut("{id}")]
     public async Task<ActionResult<ApiResponse<TaskResponseDto>>> UpdateTask(
-        long id, 
+        long id,
         [FromBody] UpdateTaskDto updateTaskDto)
     {
         var userId = GetUserId();
-        _logger.LogInformation("用户 {UserId} 更新任务 {TaskId}", userId, id);
-        
-        var result = await _taskService.UpdateTaskAsync(userId, id, updateTaskDto);
-        
-        if (result == null)
+        var stopwatch = Stopwatch.StartNew();
+
+        using (_logger.BeginScope(new Dictionary<string, object>
         {
-            return NotFound(ApiResponse<TaskResponseDto>.Error("任务不存在", 404));
+            ["UserId"] = userId,
+            ["TaskId"] = id,
+            ["Operation"] = "UpdateTask",
+            ["NewStatus"] = updateTaskDto.Status
+        }))
+        {
+            _logger.LogInformation("开始更新任务 - Title: {Title}", updateTaskDto.Title);
+
+            try
+            {
+                var result = await _taskService.UpdateTaskAsync(userId, id, updateTaskDto);
+                stopwatch.Stop();
+
+                if (result == null)
+                {
+                    _logger.LogWarning(
+                        "任务更新失败 - 任务不存在或无权限访问, 耗时: {ElapsedMilliseconds}ms",
+                        stopwatch.ElapsedMilliseconds);
+                    return NotFound(ApiResponse<TaskResponseDto>.Error("任务不存在", 404));
+                }
+
+                _logger.LogInformation(
+                    "任务更新成功 - 耗时: {ElapsedMilliseconds}ms",
+                    stopwatch.ElapsedMilliseconds);
+
+                return Ok(ApiResponse<TaskResponseDto>.Ok(result, "任务更新成功"));
+            }
+            catch (Exception ex)
+            {
+                stopwatch.Stop();
+                _logger.LogError(
+                    ex,
+                    "任务更新失败 - 耗时: {ElapsedMilliseconds}ms",
+                    stopwatch.ElapsedMilliseconds);
+                throw;
+            }
         }
-        
-        return Ok(ApiResponse<TaskResponseDto>.Ok(result, "任务更新成功"));
     }
 
     /// <summary>
@@ -113,15 +236,45 @@ public class TaskController : ControllerBase
     public async Task<ActionResult<ApiResponse<bool>>> DeleteTask(long id)
     {
         var userId = GetUserId();
-        _logger.LogInformation("用户 {UserId} 删除任务 {TaskId}", userId, id);
-        
-        var result = await _taskService.DeleteTaskAsync(userId, id);
-        
-        if (!result)
+        var stopwatch = Stopwatch.StartNew();
+
+        using (_logger.BeginScope(new Dictionary<string, object>
         {
-            return NotFound(ApiResponse<bool>.Error("任务不存在", 404));
+            ["UserId"] = userId,
+            ["TaskId"] = id,
+            ["Operation"] = "DeleteTask"
+        }))
+        {
+            _logger.LogInformation("开始删除任务");
+
+            try
+            {
+                var result = await _taskService.DeleteTaskAsync(userId, id);
+                stopwatch.Stop();
+
+                if (!result)
+                {
+                    _logger.LogWarning(
+                        "任务删除失败 - 任务不存在或无权限访问, 耗时: {ElapsedMilliseconds}ms",
+                        stopwatch.ElapsedMilliseconds);
+                    return NotFound(ApiResponse<bool>.Error("任务不存在", 404));
+                }
+
+                _logger.LogInformation(
+                    "任务删除成功 - 耗时: {ElapsedMilliseconds}ms",
+                    stopwatch.ElapsedMilliseconds);
+
+                return Ok(ApiResponse<bool>.Ok(true, "任务删除成功"));
+            }
+            catch (Exception ex)
+            {
+                stopwatch.Stop();
+                _logger.LogError(
+                    ex,
+                    "任务删除失败 - 耗时: {ElapsedMilliseconds}ms",
+                    stopwatch.ElapsedMilliseconds);
+                throw;
+            }
         }
-        
-        return Ok(ApiResponse<bool>.Ok(true, "任务删除成功"));
     }
 }
