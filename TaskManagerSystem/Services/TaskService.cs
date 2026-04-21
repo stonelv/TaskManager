@@ -26,6 +26,18 @@ public class TaskService : ITaskService
 
     public async Task<TaskResponseDto> CreateTaskAsync(long userId, CreateTaskDto createTaskDto)
     {
+        if (createTaskDto.TagIds != null && createTaskDto.TagIds.Any())
+        {
+            var validTags = await _tagRepository.FindAsync(t => createTaskDto.TagIds.Contains(t.Id) && t.UserId == userId);
+            var validTagIds = validTags.Select(t => t.Id).ToHashSet();
+
+            var invalidTagIds = createTaskDto.TagIds.Where(id => !validTagIds.Contains(id)).ToList();
+            if (invalidTagIds.Any())
+            {
+                throw new InvalidOperationException($"标签 ID {string.Join(", ", invalidTagIds)} 不存在或不属于当前用户");
+            }
+        }
+
         var task = new TaskItem
         {
             Title = createTaskDto.Title,
@@ -40,15 +52,9 @@ public class TaskService : ITaskService
 
         if (createTaskDto.TagIds != null && createTaskDto.TagIds.Any())
         {
-            var validTags = await _tagRepository.FindAsync(t => createTaskDto.TagIds.Contains(t.Id) && t.UserId == userId);
-            var validTagIds = validTags.Select(t => t.Id).ToHashSet();
-
             foreach (var tagId in createTaskDto.TagIds)
             {
-                if (validTagIds.Contains(tagId))
-                {
-                    _context.TaskTags.Add(new TaskTag { TaskId = createdTask.Id, TagId = tagId });
-                }
+                _context.TaskTags.Add(new TaskTag { TaskId = createdTask.Id, TagId = tagId });
             }
             await _context.SaveChangesAsync();
         }
