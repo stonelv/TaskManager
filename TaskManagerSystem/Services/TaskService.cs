@@ -93,6 +93,21 @@ public class TaskService : ITaskService
         return true;
     }
 
+    public async Task<List<TaskResponseDto>> GetDueSoonTasksAsync(long userId)
+    {
+        var now = DateTime.UtcNow;
+        var twentyFourHoursFromNow = now.AddHours(24);
+
+        var tasks = await _taskRepository.FindAsync(t =>
+            t.UserId == userId &&
+            t.Status != TaskStatus.Completed &&
+            t.DueDate != null &&
+            t.DueDate >= now &&
+            t.DueDate <= twentyFourHoursFromNow);
+
+        return tasks.Select(MapToTaskResponseDto).ToList();
+    }
+
     private TaskResponseDto MapToTaskResponseDto(TaskItem task)
     {
         return new TaskResponseDto
@@ -103,8 +118,27 @@ public class TaskService : ITaskService
             Status = task.Status,
             DueDate = task.DueDate,
             CreatedAt = task.CreatedAt,
-            UpdatedAt = task.UpdatedAt
+            UpdatedAt = task.UpdatedAt,
+            IsDueSoon = IsTaskDueSoon(task)
         };
+    }
+
+    private bool IsTaskDueSoon(TaskItem task)
+    {
+        if (task.Status == TaskStatus.Completed)
+        {
+            return false;
+        }
+
+        if (!task.DueDate.HasValue)
+        {
+            return false;
+        }
+
+        var now = DateTime.UtcNow;
+        var timeUntilDue = task.DueDate.Value - now;
+
+        return timeUntilDue <= TimeSpan.FromHours(24) && timeUntilDue >= TimeSpan.Zero;
     }
 }
 

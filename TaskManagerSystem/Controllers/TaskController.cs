@@ -124,4 +124,18 @@ public class TaskController : ControllerBase
         
         return Ok(ApiResponse<bool>.Ok(true, "任务删除成功"));
     }
+
+    /// <summary>
+    /// 获取即将到期的任务（24小时内到期且状态非 Completed）
+    /// </summary>
+    /// <returns>即将到期的任务列表</returns>
+    [HttpGet("due-soon")]
+    public async Task<ActionResult<ApiResponse<List<TaskResponseDto>>>> GetDueSoonTasks()
+    {
+        var userId = GetUserId();
+        _logger.LogInformation("用户 {UserId} 获取即将到期的任务", userId);
+        
+        var result = await _taskService.GetDueSoonTasksAsync(userId);
+        return Ok(ApiResponse<List<TaskResponseDto>>.Ok(result, "获取即将到期任务成功"));
+    }
 }
