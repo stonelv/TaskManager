@@ -14,11 +14,16 @@ namespace TaskManagerSystem.Controllers;
 public class TaskController : ControllerBase
 {
     private readonly ITaskService _taskService;
+    private readonly ITagService _tagService;
     private readonly ILogger<TaskController> _logger;
 
-    public TaskController(ITaskService taskService, ILogger<TaskController> logger)
+    public TaskController(
+        ITaskService taskService,
+        ITagService tagService,
+        ILogger<TaskController> logger)
     {
         _taskService = taskService;
+        _tagService = tagService;
         _logger = logger;
     }
 
@@ -123,5 +128,79 @@ public class TaskController : ControllerBase
         }
         
         return Ok(ApiResponse<bool>.Ok(true, "任务删除成功"));
+    }
+
+    /// <summary>
+    /// 给任务绑定标签
+    /// </summary>
+    /// <param name="taskId">任务ID</param>
+    /// <param name="bindTagsDto">标签ID列表</param>
+    /// <returns>绑定结果</returns>
+    [HttpPost("{taskId}/tags")]
+    public async Task<ActionResult<ApiResponse<bool>>> BindTagsToTask(
+        long taskId,
+        [FromBody] BindTagsDto bindTagsDto)
+    {
+        var userId = GetUserId();
+        _logger.LogInformation("用户 {UserId} 给任务 {TaskId} 绑定标签", userId, taskId);
+
+        try
+        {
+            var result = await _tagService.BindTagsToTaskAsync(userId, taskId, bindTagsDto.TagIds);
+
+            if (!result)
+            {
+                return NotFound(ApiResponse<bool>.Error("任务不存在", 404));
+            }
+
+            return Ok(ApiResponse<bool>.Ok(true, "标签绑定成功"));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(ApiResponse<bool>.Error(ex.Message, 400));
+        }
+    }
+
+    /// <summary>
+    /// 给任务解绑标签
+    /// </summary>
+    /// <param name="taskId">任务ID</param>
+    /// <param name="tagId">标签ID</param>
+    /// <returns>解绑结果</returns>
+    [HttpDelete("{taskId}/tags/{tagId}")]
+    public async Task<ActionResult<ApiResponse<bool>>> UnbindTagFromTask(long taskId, long tagId)
+    {
+        var userId = GetUserId();
+        _logger.LogInformation("用户 {UserId} 给任务 {TaskId} 解绑标签 {TagId}", userId, taskId, tagId);
+
+        var result = await _tagService.UnbindTagFromTaskAsync(userId, taskId, tagId);
+
+        if (!result)
+        {
+            return NotFound(ApiResponse<bool>.Error("任务或标签不存在，或未绑定", 404));
+        }
+
+        return Ok(ApiResponse<bool>.Ok(true, "标签解绑成功"));
+    }
+
+    /// <summary>
+    /// 获取任务的所有标签
+    /// </summary>
+    /// <param name="taskId">任务ID</param>
+    /// <returns>标签列表</returns>
+    [HttpGet("{taskId}/tags")]
+    public async Task<ActionResult<ApiResponse<List<TagResponseDto>>>> GetTaskTags(long taskId)
+    {
+        var userId = GetUserId();
+        _logger.LogInformation("用户 {UserId} 获取任务 {TaskId} 的标签", userId, taskId);
+
+        var tasks = await _taskService.GetTaskByIdAsync(userId, taskId);
+        if (tasks == null)
+        {
+            return NotFound(ApiResponse<List<TagResponseDto>>.Error("任务不存在", 404));
+        }
+
+        var result = await _tagService.GetTagsByTaskIdAsync(userId, taskId);
+        return Ok(ApiResponse<List<TagResponseDto>>.Ok(result, "获取任务标签成功"));
     }
 }

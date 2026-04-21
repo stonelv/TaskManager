@@ -17,6 +17,44 @@ namespace TaskManagerSystem.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.0");
 
+            modelBuilder.Entity("TaskManagerSystem.Models.Tag", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Color")
+                        .HasMaxLength(7)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("color");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT")
+                        .HasColumnName("name");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("Tags");
+                });
+
             modelBuilder.Entity("TaskManagerSystem.Models.TaskItem", b =>
                 {
                     b.Property<long>("Id")
@@ -62,6 +100,23 @@ namespace TaskManagerSystem.Migrations
                     b.ToTable("Tasks");
                 });
 
+            modelBuilder.Entity("TaskManagerSystem.Models.TaskTag", b =>
+                {
+                    b.Property<long>("TaskId")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("task_id");
+
+                    b.Property<long>("TagId")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("tag_id");
+
+                    b.HasKey("TaskId", "TagId");
+
+                    b.HasIndex("TagId");
+
+                    b.ToTable("TaskTags");
+                });
+
             modelBuilder.Entity("TaskManagerSystem.Models.User", b =>
                 {
                     b.Property<long>("Id")
@@ -105,6 +160,17 @@ namespace TaskManagerSystem.Migrations
                     b.ToTable("Users");
                 });
 
+            modelBuilder.Entity("TaskManagerSystem.Models.Tag", b =>
+                {
+                    b.HasOne("TaskManagerSystem.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("TaskManagerSystem.Models.TaskItem", b =>
                 {
                     b.HasOne("TaskManagerSystem.Models.User", "User")
@@ -114,6 +180,35 @@ namespace TaskManagerSystem.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("TaskManagerSystem.Models.TaskTag", b =>
+                {
+                    b.HasOne("TaskManagerSystem.Models.Tag", "Tag")
+                        .WithMany("TaskTags")
+                        .HasForeignKey("TagId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("TaskManagerSystem.Models.TaskItem", "Task")
+                        .WithMany("TaskTags")
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Tag");
+
+                    b.Navigation("Task");
+                });
+
+            modelBuilder.Entity("TaskManagerSystem.Models.Tag", b =>
+                {
+                    b.Navigation("TaskTags");
+                });
+
+            modelBuilder.Entity("TaskManagerSystem.Models.TaskItem", b =>
+                {
+                    b.Navigation("TaskTags");
                 });
 
             modelBuilder.Entity("TaskManagerSystem.Models.User", b =>
