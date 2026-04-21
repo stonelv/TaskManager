@@ -42,4 +42,6 @@ public class TaskItem
 
     [ForeignKey(nameof(UserId))]
     public virtual User User { get; set; } = null!;
+
+    public virtual ICollection<TaskTag> TaskTags { get; set; } = new List<TaskTag>();
 }
