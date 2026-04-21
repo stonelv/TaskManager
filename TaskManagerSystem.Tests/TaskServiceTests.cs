@@ -1,4 +1,5 @@
-using Moq;
+using Microsoft.EntityFrameworkCore;
+using TaskManagerSystem.Data;
 using TaskManagerSystem.Dtos;
 using TaskManagerSystem.Models;
 using TaskManagerSystem.Repositories;
@@ -7,15 +8,31 @@ using TaskStatus = TaskManagerSystem.Models.TaskStatus;
 
 namespace TaskManagerSystem.Tests;
 
-public class TaskServiceTests
+public class TaskServiceTests : IDisposable
 {
-    private readonly Mock<IRepository<TaskItem>> _mockTaskRepository;
+    private readonly AppDbContext _context;
+    private readonly Repository<TaskItem> _taskRepository;
+    private readonly Repository<Tag> _tagRepository;
     private readonly TaskService _taskService;
 
     public TaskServiceTests()
     {
-        _mockTaskRepository = new Mock<IRepository<TaskItem>>();
-        _taskService = new TaskService(_mockTaskRepository.Object);
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+            .Options;
+
+        _context = new AppDbContext(options);
+        _context.Database.EnsureCreated();
+
+        _taskRepository = new Repository<TaskItem>(_context);
+        _tagRepository = new Repository<Tag>(_context);
+        _taskService = new TaskService(_taskRepository, _tagRepository, _context);
+    }
+
+    public void Dispose()
+    {
+        _context.Database.EnsureDeleted();
+        _context.Dispose();
     }
 
     #region CreateTaskAsync Tests
@@ -32,14 +49,6 @@ public class TaskServiceTests
             DueDate = DateTime.UtcNow.AddDays(7)
         };
 
-        _mockTaskRepository
-            .Setup(r => r.AddAsync(It.IsAny<TaskItem>()))
-            .ReturnsAsync((TaskItem task) =>
-            {
-                task.Id = 1;
-                return task;
-            });
-
         // Act
         var result = await _taskService.CreateTaskAsync(userId, createTaskDto);
 
@@ -48,7 +57,10 @@ public class TaskServiceTests
         Assert.Equal("Test Task", result.Title);
         Assert.Equal("Test Description", result.Description);
         Assert.Equal(TaskStatus.Pending, result.Status);
-        _mockTaskRepository.Verify(r => r.AddAsync(It.IsAny<TaskItem>()), Times.Once);
+
+        var taskInDb = await _context.Tasks.FindAsync(result.Id);
+        Assert.NotNull(taskInDb);
+        Assert.Equal(userId, taskInDb.UserId);
     }
 
     [Fact]
@@ -61,22 +73,92 @@ public class TaskServiceTests
             Title = "Test Task"
         };
 
-        TaskItem? capturedTask = null;
-        _mockTaskRepository
-            .Setup(r => r.AddAsync(It.IsAny<TaskItem>()))
-            .Callback<TaskItem>(task => capturedTask = task)
-            .ReturnsAsync((TaskItem task) =>
-            {
-                task.Id = 1;
-                return task;
-            });
-
         // Act
-        await _taskService.CreateTaskAsync(userId, createTaskDto);
+        var result = await _taskService.CreateTaskAsync(userId, createTaskDto);
 
         // Assert
-        Assert.NotNull(capturedTask);
-        Assert.Equal(userId, capturedTask.UserId);
+        var taskInDb = await _context.Tasks.FindAsync(result.Id);
+        Assert.NotNull(taskInDb);
+        Assert.Equal(userId, taskInDb.UserId);
+    }
+
+    [Fact]
+    public async Task CreateTaskAsync_WithValidTags_BindsTagsToTask()
+    {
+        // Arrange
+        var userId = 1;
+
+        var tag1 = new Tag { Name = "Tag1", UserId = userId };
+        var tag2 = new Tag { Name = "Tag2", UserId = userId };
+        _context.Tags.AddRange(tag1, tag2);
+        await _context.SaveChangesAsync();
+
+        var createTaskDto = new CreateTaskDto
+        {
+            Title = "Test Task",
+            TagIds = new List<long> { tag1.Id, tag2.Id }
+        };
+
+        // Act
+        var result = await _taskService.CreateTaskAsync(userId, createTaskDto);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(2, result.Tags.Count);
+        Assert.Contains(result.Tags, t => t.Name == "Tag1");
+        Assert.Contains(result.Tags, t => t.Name == "Tag2");
+    }
+
+    [Fact]
+    public async Task CreateTaskAsync_WithInvalidTags_IgnoresInvalidTags()
+    {
+        // Arrange
+        var userId = 1;
+
+        var validTag = new Tag { Name = "ValidTag", UserId = userId };
+        _context.Tags.Add(validTag);
+        await _context.SaveChangesAsync();
+
+        var createTaskDto = new CreateTaskDto
+        {
+            Title = "Test Task",
+            TagIds = new List<long> { validTag.Id, 999 }
+        };
+
+        // Act
+        var result = await _taskService.CreateTaskAsync(userId, createTaskDto);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Single(result.Tags);
+        Assert.Equal("ValidTag", result.Tags[0].Name);
+    }
+
+    [Fact]
+    public async Task CreateTaskAsync_WithOtherUserTags_IgnoresOtherUsersTags()
+    {
+        // Arrange
+        var userId = 1;
+        var otherUserId = 2;
+
+        var validTag = new Tag { Name = "MyTag", UserId = userId };
+        var otherUserTag = new Tag { Name = "OtherTag", UserId = otherUserId };
+        _context.Tags.AddRange(validTag, otherUserTag);
+        await _context.SaveChangesAsync();
+
+        var createTaskDto = new CreateTaskDto
+        {
+            Title = "Test Task",
+            TagIds = new List<long> { validTag.Id, otherUserTag.Id }
+        };
+
+        // Act
+        var result = await _taskService.CreateTaskAsync(userId, createTaskDto);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Single(result.Tags);
+        Assert.Equal("MyTag", result.Tags[0].Name);
     }
 
     #endregion
@@ -88,26 +170,22 @@ public class TaskServiceTests
     {
         // Arrange
         var userId = 1;
-        var taskId = 1;
         var task = new TaskItem
         {
-            Id = taskId,
             Title = "Test Task",
             UserId = userId,
             Status = TaskStatus.Pending,
             CreatedAt = DateTime.UtcNow
         };
-
-        _mockTaskRepository
-            .Setup(r => r.FindAsync(It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(new List<TaskItem> { task });
+        _context.Tasks.Add(task);
+        await _context.SaveChangesAsync();
 
         // Act
-        var result = await _taskService.GetTaskByIdAsync(userId, taskId);
+        var result = await _taskService.GetTaskByIdAsync(userId, task.Id);
 
         // Assert
         Assert.NotNull(result);
-        Assert.Equal(taskId, result.Id);
+        Assert.Equal(task.Id, result.Id);
         Assert.Equal("Test Task", result.Title);
     }
 
@@ -117,10 +195,6 @@ public class TaskServiceTests
         // Arrange
         var userId = 1;
         var taskId = 999;
-
-        _mockTaskRepository
-            .Setup(r => r.FindAsync(It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(new List<TaskItem>());
 
         // Act
         var result = await _taskService.GetTaskByIdAsync(userId, taskId);
@@ -135,27 +209,51 @@ public class TaskServiceTests
         // Arrange
         var requestingUserId = 1;
         var taskOwnerId = 2;
-        var taskId = 1;
         var task = new TaskItem
         {
-            Id = taskId,
             Title = "Another User's Task",
-            UserId = taskOwnerId
+            UserId = taskOwnerId,
+            Status = TaskStatus.Pending
         };
-
-        _mockTaskRepository
-            .Setup(r => r.FindAsync(It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync((System.Linq.Expressions.Expression<System.Func<TaskItem, bool>> expr) =>
-            {
-                var func = expr.Compile();
-                return func(task) ? new List<TaskItem> { task } : new List<TaskItem>();
-            });
+        _context.Tasks.Add(task);
+        await _context.SaveChangesAsync();
 
         // Act
-        var result = await _taskService.GetTaskByIdAsync(requestingUserId, taskId);
+        var result = await _taskService.GetTaskByIdAsync(requestingUserId, task.Id);
 
         // Assert
         Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task GetTaskByIdAsync_WithTags_ReturnsTaskWithTags()
+    {
+        // Arrange
+        var userId = 1;
+
+        var tag = new Tag { Name = "TestTag", UserId = userId };
+        _context.Tags.Add(tag);
+
+        var task = new TaskItem
+        {
+            Title = "Test Task",
+            UserId = userId,
+            Status = TaskStatus.Pending,
+            TaskTags = new List<TaskTag>()
+        };
+        _context.Tasks.Add(task);
+        await _context.SaveChangesAsync();
+
+        _context.TaskTags.Add(new TaskTag { TaskId = task.Id, TagId = tag.Id });
+        await _context.SaveChangesAsync();
+
+        // Act
+        var result = await _taskService.GetTaskByIdAsync(userId, task.Id);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Single(result.Tags);
+        Assert.Equal("TestTag", result.Tags[0].Name);
     }
 
     #endregion
@@ -167,28 +265,28 @@ public class TaskServiceTests
     {
         // Arrange
         var userId = 1;
+        var otherUserId = 2;
+
+        var userTasks = new List<TaskItem>
+        {
+            new() { Title = "Task 1", UserId = userId, Status = TaskStatus.Pending, CreatedAt = DateTime.UtcNow },
+            new() { Title = "Task 2", UserId = userId, Status = TaskStatus.Completed, CreatedAt = DateTime.UtcNow }
+        };
+
+        var otherUserTasks = new List<TaskItem>
+        {
+            new() { Title = "Other Task", UserId = otherUserId, Status = TaskStatus.Pending, CreatedAt = DateTime.UtcNow }
+        };
+
+        _context.Tasks.AddRange(userTasks);
+        _context.Tasks.AddRange(otherUserTasks);
+        await _context.SaveChangesAsync();
+
         var request = new TaskPagedRequestDto
         {
             PageIndex = 0,
             PageSize = 10
         };
-
-        var userTasks = new List<TaskItem>
-        {
-            new() { Id = 1, Title = "Task 1", UserId = userId, Status = TaskStatus.Pending, CreatedAt = DateTime.UtcNow },
-            new() { Id = 2, Title = "Task 2", UserId = userId, Status = TaskStatus.Completed, CreatedAt = DateTime.UtcNow }
-        };
-
-        _mockTaskRepository
-            .Setup(r => r.CountAsync(It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(2);
-
-        _mockTaskRepository
-            .Setup(r => r.GetPagedAsync(
-                It.IsAny<int>(),
-                It.IsAny<int>(),
-                It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(userTasks);
 
         // Act
         var result = await _taskService.GetTasksAsync(userId, request);
@@ -197,8 +295,8 @@ public class TaskServiceTests
         Assert.NotNull(result);
         Assert.Equal(2, result.TotalCount);
         Assert.Equal(2, result.Items.Count);
-        Assert.Equal("Task 1", result.Items[0].Title);
-        Assert.Equal("Task 2", result.Items[1].Title);
+        Assert.Contains(result.Items, t => t.Title == "Task 1");
+        Assert.Contains(result.Items, t => t.Title == "Task 2");
     }
 
     [Fact]
@@ -206,6 +304,17 @@ public class TaskServiceTests
     {
         // Arrange
         var userId = 1;
+
+        var tasks = new List<TaskItem>
+        {
+            new() { Title = "Pending Task", UserId = userId, Status = TaskStatus.Pending, CreatedAt = DateTime.UtcNow },
+            new() { Title = "Completed Task", UserId = userId, Status = TaskStatus.Completed, CreatedAt = DateTime.UtcNow },
+            new() { Title = "InProgress Task", UserId = userId, Status = TaskStatus.InProgress, CreatedAt = DateTime.UtcNow }
+        };
+
+        _context.Tasks.AddRange(tasks);
+        await _context.SaveChangesAsync();
+
         var request = new TaskPagedRequestDto
         {
             PageIndex = 0,
@@ -213,21 +322,49 @@ public class TaskServiceTests
             Status = TaskStatus.Completed
         };
 
-        var completedTasks = new List<TaskItem>
+        // Act
+        var result = await _taskService.GetTasksAsync(userId, request);
+
+        // Assert
+        Assert.NotNull(result);
+        Assert.Equal(1, result.TotalCount);
+        Assert.Single(result.Items);
+        Assert.Equal("Completed Task", result.Items[0].Title);
+        Assert.Equal(TaskStatus.Completed, result.Items[0].Status);
+    }
+
+    [Fact]
+    public async Task GetTasksAsync_WithTagFilter_FiltersByTags()
+    {
+        // Arrange
+        var userId = 1;
+
+        var tag1 = new Tag { Name = "Tag1", UserId = userId };
+        var tag2 = new Tag { Name = "Tag2", UserId = userId };
+        _context.Tags.AddRange(tag1, tag2);
+
+        var taskWithTag1 = new TaskItem { Title = "Task with Tag1", UserId = userId, Status = TaskStatus.Pending, CreatedAt = DateTime.UtcNow };
+        var taskWithTag2 = new TaskItem { Title = "Task with Tag2", UserId = userId, Status = TaskStatus.Pending, CreatedAt = DateTime.UtcNow };
+        var taskWithBothTags = new TaskItem { Title = "Task with Both Tags", UserId = userId, Status = TaskStatus.Pending, CreatedAt = DateTime.UtcNow };
+        var taskWithoutTags = new TaskItem { Title = "Task without Tags", UserId = userId, Status = TaskStatus.Pending, CreatedAt = DateTime.UtcNow };
+
+        _context.Tasks.AddRange(taskWithTag1, taskWithTag2, taskWithBothTags, taskWithoutTags);
+        await _context.SaveChangesAsync();
+
+        _context.TaskTags.AddRange(
+            new TaskTag { TaskId = taskWithTag1.Id, TagId = tag1.Id },
+            new TaskTag { TaskId = taskWithTag2.Id, TagId = tag2.Id },
+            new TaskTag { TaskId = taskWithBothTags.Id, TagId = tag1.Id },
+            new TaskTag { TaskId = taskWithBothTags.Id, TagId = tag2.Id }
+        );
+        await _context.SaveChangesAsync();
+
+        var request = new TaskPagedRequestDto
         {
-            new() { Id = 1, Title = "Completed Task", UserId = userId, Status = TaskStatus.Completed, CreatedAt = DateTime.UtcNow }
+            PageIndex = 0,
+            PageSize = 10,
+            TagIds = new List<long> { tag1.Id, tag2.Id }
         };
-
-        _mockTaskRepository
-            .Setup(r => r.CountAsync(It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(1);
-
-        _mockTaskRepository
-            .Setup(r => r.GetPagedAsync(
-                It.IsAny<int>(),
-                It.IsAny<int>(),
-                It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(completedTasks);
 
         // Act
         var result = await _taskService.GetTasksAsync(userId, request);
@@ -235,7 +372,8 @@ public class TaskServiceTests
         // Assert
         Assert.NotNull(result);
         Assert.Equal(1, result.TotalCount);
-        Assert.Equal(TaskStatus.Completed, result.Items[0].Status);
+        Assert.Single(result.Items);
+        Assert.Equal("Task with Both Tags", result.Items[0].Title);
     }
 
     [Fact]
@@ -243,28 +381,24 @@ public class TaskServiceTests
     {
         // Arrange
         var userId = 1;
+
+        for (int i = 0; i < 5; i++)
+        {
+            _context.Tasks.Add(new TaskItem
+            {
+                Title = $"Task {i + 1}",
+                UserId = userId,
+                Status = TaskStatus.Pending,
+                CreatedAt = DateTime.UtcNow.AddMinutes(-i)
+            });
+        }
+        await _context.SaveChangesAsync();
+
         var request = new TaskPagedRequestDto
         {
             PageIndex = 1,
             PageSize = 2
         };
-
-        var page2Tasks = new List<TaskItem>
-        {
-            new() { Id = 3, Title = "Task 3", UserId = userId, Status = TaskStatus.Pending, CreatedAt = DateTime.UtcNow },
-            new() { Id = 4, Title = "Task 4", UserId = userId, Status = TaskStatus.Pending, CreatedAt = DateTime.UtcNow }
-        };
-
-        _mockTaskRepository
-            .Setup(r => r.CountAsync(It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(5);
-
-        _mockTaskRepository
-            .Setup(r => r.GetPagedAsync(
-                request.PageIndex,
-                request.PageSize,
-                It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(page2Tasks);
 
         // Act
         var result = await _taskService.GetTasksAsync(userId, request);
@@ -273,8 +407,6 @@ public class TaskServiceTests
         Assert.NotNull(result);
         Assert.Equal(5, result.TotalCount);
         Assert.Equal(2, result.Items.Count);
-        Assert.Equal(1, request.PageIndex);
-        Assert.Equal(2, request.PageSize);
     }
 
     [Fact]
@@ -287,17 +419,6 @@ public class TaskServiceTests
             PageIndex = 0,
             PageSize = 10
         };
-
-        _mockTaskRepository
-            .Setup(r => r.CountAsync(It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(0);
-
-        _mockTaskRepository
-            .Setup(r => r.GetPagedAsync(
-                It.IsAny<int>(),
-                It.IsAny<int>(),
-                It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(new List<TaskItem>());
 
         // Act
         var result = await _taskService.GetTasksAsync(userId, request);
@@ -317,16 +438,16 @@ public class TaskServiceTests
     {
         // Arrange
         var userId = 1;
-        var taskId = 1;
-        var existingTask = new TaskItem
+        var task = new TaskItem
         {
-            Id = taskId,
             Title = "Original Title",
             Description = "Original Description",
             UserId = userId,
             Status = TaskStatus.Pending,
             CreatedAt = DateTime.UtcNow.AddDays(-1)
         };
+        _context.Tasks.Add(task);
+        await _context.SaveChangesAsync();
 
         var updateTaskDto = new UpdateTaskDto
         {
@@ -336,23 +457,14 @@ public class TaskServiceTests
             DueDate = DateTime.UtcNow.AddDays(7)
         };
 
-        _mockTaskRepository
-            .Setup(r => r.FindAsync(It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(new List<TaskItem> { existingTask });
-
-        _mockTaskRepository
-            .Setup(r => r.UpdateAsync(It.IsAny<TaskItem>()))
-            .ReturnsAsync((TaskItem task) => task);
-
         // Act
-        var result = await _taskService.UpdateTaskAsync(userId, taskId, updateTaskDto);
+        var result = await _taskService.UpdateTaskAsync(userId, task.Id, updateTaskDto);
 
         // Assert
         Assert.NotNull(result);
         Assert.Equal("Updated Title", result.Title);
         Assert.Equal("Updated Description", result.Description);
         Assert.Equal(TaskStatus.InProgress, result.Status);
-        _mockTaskRepository.Verify(r => r.UpdateAsync(It.IsAny<TaskItem>()), Times.Once);
     }
 
     [Fact]
@@ -367,16 +479,11 @@ public class TaskServiceTests
             Status = TaskStatus.InProgress
         };
 
-        _mockTaskRepository
-            .Setup(r => r.FindAsync(It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(new List<TaskItem>());
-
         // Act
         var result = await _taskService.UpdateTaskAsync(userId, taskId, updateTaskDto);
 
         // Assert
         Assert.Null(result);
-        _mockTaskRepository.Verify(r => r.UpdateAsync(It.IsAny<TaskItem>()), Times.Never);
     }
 
     [Fact]
@@ -385,14 +492,14 @@ public class TaskServiceTests
         // Arrange
         var requestingUserId = 1;
         var taskOwnerId = 2;
-        var taskId = 1;
-        var existingTask = new TaskItem
+        var task = new TaskItem
         {
-            Id = taskId,
             Title = "Original Title",
             UserId = taskOwnerId,
             Status = TaskStatus.Pending
         };
+        _context.Tasks.Add(task);
+        await _context.SaveChangesAsync();
 
         var updateTaskDto = new UpdateTaskDto
         {
@@ -400,20 +507,11 @@ public class TaskServiceTests
             Status = TaskStatus.InProgress
         };
 
-        _mockTaskRepository
-            .Setup(r => r.FindAsync(It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync((System.Linq.Expressions.Expression<System.Func<TaskItem, bool>> expr) =>
-            {
-                var func = expr.Compile();
-                return func(existingTask) ? new List<TaskItem> { existingTask } : new List<TaskItem>();
-            });
-
         // Act
-        var result = await _taskService.UpdateTaskAsync(requestingUserId, taskId, updateTaskDto);
+        var result = await _taskService.UpdateTaskAsync(requestingUserId, task.Id, updateTaskDto);
 
         // Assert
         Assert.Null(result);
-        _mockTaskRepository.Verify(r => r.UpdateAsync(It.IsAny<TaskItem>()), Times.Never);
     }
 
     [Fact]
@@ -421,17 +519,17 @@ public class TaskServiceTests
     {
         // Arrange
         var userId = 1;
-        var taskId = 1;
         var originalUpdatedAt = DateTime.UtcNow.AddDays(-2);
-        var existingTask = new TaskItem
+        var task = new TaskItem
         {
-            Id = taskId,
             Title = "Original Title",
             UserId = userId,
             Status = TaskStatus.Pending,
             UpdatedAt = originalUpdatedAt,
             CreatedAt = DateTime.UtcNow.AddDays(-5)
         };
+        _context.Tasks.Add(task);
+        await _context.SaveChangesAsync();
 
         var updateTaskDto = new UpdateTaskDto
         {
@@ -439,23 +537,14 @@ public class TaskServiceTests
             Status = TaskStatus.InProgress
         };
 
-        _mockTaskRepository
-            .Setup(r => r.FindAsync(It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(new List<TaskItem> { existingTask });
-
-        TaskItem? capturedTask = null;
-        _mockTaskRepository
-            .Setup(r => r.UpdateAsync(It.IsAny<TaskItem>()))
-            .Callback<TaskItem>(task => capturedTask = task)
-            .ReturnsAsync((TaskItem task) => task);
-
         // Act
-        await _taskService.UpdateTaskAsync(userId, taskId, updateTaskDto);
+        await _taskService.UpdateTaskAsync(userId, task.Id, updateTaskDto);
 
         // Assert
-        Assert.NotNull(capturedTask);
-        Assert.NotNull(capturedTask.UpdatedAt);
-        Assert.True(capturedTask.UpdatedAt > originalUpdatedAt);
+        var taskInDb = await _context.Tasks.FindAsync(task.Id);
+        Assert.NotNull(taskInDb);
+        Assert.NotNull(taskInDb.UpdatedAt);
+        Assert.True(taskInDb.UpdatedAt > originalUpdatedAt);
     }
 
     #endregion
@@ -467,28 +556,22 @@ public class TaskServiceTests
     {
         // Arrange
         var userId = 1;
-        var taskId = 1;
-        var existingTask = new TaskItem
+        var task = new TaskItem
         {
-            Id = taskId,
             Title = "Task to Delete",
             UserId = userId
         };
-
-        _mockTaskRepository
-            .Setup(r => r.FindAsync(It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(new List<TaskItem> { existingTask });
-
-        _mockTaskRepository
-            .Setup(r => r.DeleteAsync(It.IsAny<TaskItem>()))
-            .Returns(Task.CompletedTask);
+        _context.Tasks.Add(task);
+        await _context.SaveChangesAsync();
 
         // Act
-        var result = await _taskService.DeleteTaskAsync(userId, taskId);
+        var result = await _taskService.DeleteTaskAsync(userId, task.Id);
 
         // Assert
         Assert.True(result);
-        _mockTaskRepository.Verify(r => r.DeleteAsync(It.IsAny<TaskItem>()), Times.Once);
+
+        var taskInDb = await _context.Tasks.FindAsync(task.Id);
+        Assert.Null(taskInDb);
     }
 
     [Fact]
@@ -498,16 +581,11 @@ public class TaskServiceTests
         var userId = 1;
         var taskId = 999;
 
-        _mockTaskRepository
-            .Setup(r => r.FindAsync(It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync(new List<TaskItem>());
-
         // Act
         var result = await _taskService.DeleteTaskAsync(userId, taskId);
 
         // Assert
         Assert.False(result);
-        _mockTaskRepository.Verify(r => r.DeleteAsync(It.IsAny<TaskItem>()), Times.Never);
     }
 
     [Fact]
@@ -516,28 +594,22 @@ public class TaskServiceTests
         // Arrange
         var requestingUserId = 1;
         var taskOwnerId = 2;
-        var taskId = 1;
-        var existingTask = new TaskItem
+        var task = new TaskItem
         {
-            Id = taskId,
             Title = "Another User's Task",
             UserId = taskOwnerId
         };
-
-        _mockTaskRepository
-            .Setup(r => r.FindAsync(It.IsAny<System.Linq.Expressions.Expression<System.Func<TaskItem, bool>>>()))
-            .ReturnsAsync((System.Linq.Expressions.Expression<System.Func<TaskItem, bool>> expr) =>
-            {
-                var func = expr.Compile();
-                return func(existingTask) ? new List<TaskItem> { existingTask } : new List<TaskItem>();
-            });
+        _context.Tasks.Add(task);
+        await _context.SaveChangesAsync();
 
         // Act
-        var result = await _taskService.DeleteTaskAsync(requestingUserId, taskId);
+        var result = await _taskService.DeleteTaskAsync(requestingUserId, task.Id);
 
         // Assert
         Assert.False(result);
-        _mockTaskRepository.Verify(r => r.DeleteAsync(It.IsAny<TaskItem>()), Times.Never);
+
+        var taskInDb = await _context.Tasks.FindAsync(task.Id);
+        Assert.NotNull(taskInDb);
     }
 
     #endregion

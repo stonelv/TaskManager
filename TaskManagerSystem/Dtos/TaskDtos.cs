@@ -13,6 +13,8 @@ public class CreateTaskDto
     public string? Description { get; set; }
 
     public DateTime? DueDate { get; set; }
+
+    public List<long>? TagIds { get; set; }
 }
 
 public class UpdateTaskDto
@@ -38,6 +40,7 @@ public class TaskResponseDto
     public DateTime? DueDate { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
+    public List<TagResponseDto> Tags { get; set; } = new List<TagResponseDto>();
 }
 
 public class TaskPagedRequestDto
@@ -45,6 +48,7 @@ public class TaskPagedRequestDto
     public int PageIndex { get; set; } = 0;
     public int PageSize { get; set; } = 10;
     public TaskStatus? Status { get; set; }
+    public List<long>? TagIds { get; set; }
 }
 
 public class PagedResponseDto<T>
